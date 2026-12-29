@@ -217,6 +217,8 @@ type pluginFramework struct {
 	errorExitStatus        int
 	exitFunction           func(int)
 	errorLogFunction       func(format string, a ...interface{})
+	initErr                error
+	workflowReached        bool
 }
 
 func (p *pluginFramework) SetWorkflow(f func([]string) (int, error)) {
@@ -251,6 +253,11 @@ func (p *pluginFramework) readSensuEvent() error {
 
 // Init sets up the framework's configuration parsing and execution environment.
 func (p *pluginFramework) Init() error {
+	// set first: Execute needs these even if Init fails
+	p.exitFunction = os.Exit
+	p.errorLogFunction = func(format string, a ...interface{}) {
+		_, _ = fmt.Fprintf(os.Stderr, format, a...)
+	}
 	if p.pluginWorkflowFunction == nil {
 		return errors.New("workflow function is nil")
 	}
@@ -270,10 +277,6 @@ func (p *pluginFramework) Init() error {
 			err = fmt.Errorf("error validating input: %s", err)
 		}
 		return err
-	}
-	p.exitFunction = os.Exit
-	p.errorLogFunction = func(format string, a ...interface{}) {
-		_, _ = fmt.Fprintf(os.Stderr, format, a...)
 	}
 
 	p.cmd.AddCommand(&cobra.Command{
@@ -482,6 +485,25 @@ type allowRestrictValidator interface {
 	validateAllowRestrict() error
 }
 
+// secretOption is not part of ConfigOption, which third parties may implement.
+type secretOption interface {
+	isSecret() bool
+}
+
+func (p *PluginConfigOption[T]) isSecret() bool      { return p.Secret }
+func (p *SlicePluginConfigOption[T]) isSecret() bool { return p.Secret }
+func (p *MapPluginConfigOption[T]) isSecret() bool   { return p.Secret }
+
+const redacted = "[redacted]"
+
+// redact hides value if it belongs to a secret option.
+func redact(secret bool, value interface{}) interface{} {
+	if secret {
+		return redacted
+	}
+	return value
+}
+
 // cobraExecuteFunction is called by the argument's execute. The configuration overrides will be processed if necessary
 // and the pluginWorkflowFunction function executed
 func (p *pluginFramework) cobraExecuteFunction(args []string) error {
@@ -512,6 +534,7 @@ func (p *pluginFramework) cobraExecuteFunction(args []string) error {
 		}
 	}
 
+	p.workflowReached = true
 	exitStatus, err := p.pluginWorkflowFunction(args)
 	p.exitStatus = exitStatus
 
@@ -521,14 +544,25 @@ func (p *pluginFramework) cobraExecuteFunction(args []string) error {
 // Execute executes the plugin. Check, Handler, and Mutator all call this in
 // their own Execute functions.
 func (p *pluginFramework) Execute() {
+	if p.initErr != nil {
+		p.errorLogFunction("Error executing %s: failed to initialize plugin: %v\n", p.config.Name, p.initErr)
+		p.exitFunction(p.errorExitStatus)
+		return
+	}
+
 	// Validate the cmd is set
 	if p.cmd == nil {
 		p.errorLogFunction("Error executing %s: Arguments must be initialized\n", p.config.Name)
 		p.exitFunction(p.errorExitStatus)
+		return
 	}
 
 	if err := p.cmd.Execute(); err != nil {
 		p.errorLogFunction("Error executing %s: %v\n", p.config.Name, err)
+		// Bad flags or arguments fail before the workflow sets a status
+		if !p.workflowReached {
+			p.exitStatus = p.errorExitStatus
+		}
 	}
 
 	p.exitFunction(p.exitStatus)
@@ -560,7 +594,7 @@ func (p *PluginConfigOption[T]) SetValue(valueStr string) (err error) {
 		*value = valueStr
 		return nil
 	}
-	return fmt.Errorf("invalid value for %T: %v", *p.Value, valueStr)
+	return fmt.Errorf("invalid value for %T: %v", *p.Value, redact(p.Secret, valueStr))
 }
 
 // SetValue sets the configuration value based on either a raw string or
@@ -586,7 +620,7 @@ func (p *SlicePluginConfigOption[T]) SetValue(valueStr string) (err error) {
 		*p.Value = []T{t}
 		return nil
 	}
-	return fmt.Errorf("invalid value for %T: %v", *p.Value, valueStr)
+	return fmt.Errorf("invalid value for %T: %v", *p.Value, redact(p.Secret, valueStr))
 }
 
 // SetValue sets the configuration value based on a json-encoded string.
@@ -599,22 +633,29 @@ func (p *MapPluginConfigOption[T]) SetValue(valueStr string) (err error) {
 			err = p.validateAllowRestrict()
 		}
 	}()
-	return json.Unmarshal([]byte(valueStr), p.Value)
+	err = json.Unmarshal([]byte(valueStr), p.Value)
+	if err != nil && p.Secret {
+		// JSON errors can quote parts of the input
+		return fmt.Errorf("invalid value for %T: %s", *p.Value, redacted)
+	}
+	return err
 }
 
 func (p *MapPluginConfigOption[T]) validateAllowRestrict() error {
 	if len(p.Allow) > 0 {
 		for k, v := range *p.Value {
-			if p.Allow[k] != v && p.Default[k] != v {
-				return fmt.Errorf("%s: key %v = value %v not one of %v", p.Argument, k, v, p.Allow)
+			allowed, inAllow := p.Allow[k]
+			def, inDefault := p.Default[k]
+			if !(inAllow && allowed == v) && !(inDefault && def == v) {
+				return fmt.Errorf("%s: key %v = value %v not one of %v", p.Argument, k, redact(p.Secret, v), p.Allow)
 			}
 		}
 		return nil
 	}
 
 	for k, v := range *p.Value {
-		if p.Restrict[k] == v {
-			return fmt.Errorf("%s: key %v = value %v not allowed", p.Argument, k, v)
+		if restricted, ok := p.Restrict[k]; ok && restricted == v {
+			return fmt.Errorf("%s: key %v = value %v not allowed", p.Argument, k, redact(p.Secret, v))
 		}
 	}
 	return nil
@@ -632,7 +673,7 @@ func (p *SlicePluginConfigOption[T]) validateAllowRestrict() error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("%s: value %v not one of %v", p.Argument, pvalue, p.Allow)
+				return fmt.Errorf("%s: value %v not one of %v", p.Argument, redact(p.Secret, pvalue), p.Allow)
 			}
 		}
 		return nil
@@ -640,7 +681,7 @@ func (p *SlicePluginConfigOption[T]) validateAllowRestrict() error {
 	for _, pvalue := range *p.Value {
 		for _, value := range p.Restrict {
 			if value == pvalue {
-				return fmt.Errorf("%s: value not allowed to be %v", p.Argument, value)
+				return fmt.Errorf("%s: value not allowed to be %v", p.Argument, redact(p.Secret, value))
 			}
 		}
 	}
@@ -659,7 +700,7 @@ func (p *PluginConfigOption[T]) validateAllowRestrict() error {
 	}
 	for _, value := range p.Restrict {
 		if cmp.Equal(value, *p.Value) {
-			return fmt.Errorf("%s: value not allowed to be %v", p.Argument, value)
+			return fmt.Errorf("%s: value not allowed to be %v", p.Argument, redact(p.Secret, value))
 		}
 	}
 
@@ -765,8 +806,12 @@ func configurationOverrides(config *PluginConfig, options []ConfigOption, event 
 			} else {
 				continue
 			}
-			msg := "overriding default plugin configuration with value of \"%s.annotations.%s\" (%q)"
-			log.Printf(msg, what, result.AnnotationKey, result.AnnotationValue)
+			value := fmt.Sprintf("%q", result.AnnotationValue)
+			if s, ok := opt.(secretOption); ok && s.isSecret() {
+				value = redacted
+			}
+			msg := "overriding default plugin configuration with value of \"%s.annotations.%s\" (%s)"
+			log.Printf(msg, what, result.AnnotationKey, value)
 		}
 	}
 	return nil

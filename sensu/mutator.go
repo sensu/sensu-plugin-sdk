@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"os"
 
 	corev2 "github.com/sensu/core/v2"
@@ -44,9 +43,7 @@ func NewMutator(config *PluginConfig, options []ConfigOption,
 		executeFunction:    executeFunction,
 	}
 	mutator.framework.SetWorkflow(mutator.workflow)
-	if err := mutator.framework.Init(); err != nil {
-		log.Printf("failed to initialize mutator plugin: %s", err)
-	}
+	mutator.framework.initErr = mutator.framework.Init()
 	return mutator
 }
 

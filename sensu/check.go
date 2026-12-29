@@ -2,7 +2,6 @@ package sensu
 
 import (
 	"fmt"
-	"log"
 	"os"
 
 	corev2 "github.com/sensu/core/v2"
@@ -47,9 +46,7 @@ func NewCheck(config *PluginConfig, options []ConfigOption,
 	}
 
 	check.framework.SetWorkflow(check.workflow)
-	if err := check.framework.Init(); err != nil {
-		log.Printf("failed to initialize check plugin: %s", err)
-	}
+	check.framework.initErr = check.framework.Init()
 
 	return check
 }

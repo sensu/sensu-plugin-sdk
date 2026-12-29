@@ -18,6 +18,15 @@ Versioning](http://semver.org/spec/v2.0.0.html).
   cpu.usage-idle becomes cpu_usage_idle. Previously the output was unparseable.
 - CI now runs on pull requests and includes go vet and govulncheck.
 
+### Fixed
+- Checks with invalid arguments, and plugins with invalid option definitions,
+  now exit non-zero instead of reporting success. Checks that were wrongly OK
+  may start alerting.
+- Values of secret options are redacted from annotation override logs and
+  validation errors.
+- Map options no longer treat a key missing from Restrict or Allow as if it were
+  listed with a zero value.
+
 ## [0.19.0] - 2024-02-27
 
 ### Added

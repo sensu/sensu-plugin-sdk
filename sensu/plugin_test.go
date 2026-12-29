@@ -1,10 +1,14 @@
 package sensu
 
 import (
+	"bytes"
 	"io"
+	"log"
 	"os"
+	"strings"
 	"testing"
 
+	corev2 "github.com/sensu/core/v2"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -398,4 +402,88 @@ func TestSetMapOptionValueAllowAndRestrict(t *testing.T) {
 	if err := option.SetValue(`{"key":"nein"}`); err == nil {
 		t.Error("expected non-nil error")
 	}
+}
+
+// a framework whose Init failed early must exit, not panic
+func TestExecute_NilWorkflow(t *testing.T) {
+	framework := pluginFramework{config: &PluginConfig{Name: "test"}, errorExitStatus: 1}
+	assert.Error(t, framework.Init())
+
+	var exitStatus int
+	assert.NotNil(t, framework.errorLogFunction)
+	framework.exitFunction = func(i int) { exitStatus = i }
+	framework.errorLogFunction = func(string, ...interface{}) {}
+	assert.NotPanics(t, framework.Execute)
+	assert.Equal(t, 1, exitStatus)
+}
+
+func TestConfigurationOverrides_RedactsSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	writer := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(writer)
+
+	var scalar, plain string
+	var slice []string
+	var mapping map[string]string
+	options := []ConfigOption{
+		&PluginConfigOption[string]{Path: "scalar", Secret: true, Value: &scalar},
+		&SlicePluginConfigOption[string]{Path: "slice", Secret: true, Value: &slice},
+		&MapPluginConfigOption[string]{Path: "map", Secret: true, Value: &mapping},
+		&PluginConfigOption[string]{Path: "plain", Value: &plain},
+	}
+	event := &corev2.Event{Check: &corev2.Check{ObjectMeta: corev2.ObjectMeta{Annotations: map[string]string{
+		"ks/scalar": "hunter1",
+		"ks/slice":  "hunter2",
+		"ks/map":    `{"key":"hunter3"}`,
+		"ks/plain":  "visible",
+	}}}}
+
+	assert.NoError(t, configurationOverrides(&PluginConfig{Keyspace: "ks"}, options, event, true))
+	assert.NotContains(t, buf.String(), "hunter")
+	assert.Equal(t, 3, strings.Count(buf.String(), "([redacted])"))
+	assert.Contains(t, buf.String(), "ks/scalar")
+	assert.Contains(t, buf.String(), `("visible")`)
+}
+
+func TestSetOptionValue_RedactsSecretErrors(t *testing.T) {
+	var number int
+	var numbers []int
+	var mapping map[string]string
+	for name, err := range map[string]error{
+		"scalar parse":    (&PluginConfigOption[int]{Secret: true, Value: &number}).SetValue("hunter2"),
+		"scalar restrict": (&PluginConfigOption[int]{Secret: true, Value: &number, Restrict: []int{987}}).SetValue("987"),
+		"slice parse":     (&SlicePluginConfigOption[int]{Secret: true, Value: &numbers}).SetValue("hunter2"),
+		"slice restrict":  (&SlicePluginConfigOption[int]{Secret: true, Value: &numbers, Restrict: []int{987}}).SetValue("[987]"),
+		"slice allow":     (&SlicePluginConfigOption[int]{Secret: true, Value: &numbers, Allow: []int{1}}).SetValue("[987]"),
+		"map parse":       (&MapPluginConfigOption[string]{Secret: true, Value: &mapping}).SetValue(`{"key":987}`),
+		"map restrict": (&MapPluginConfigOption[string]{Secret: true, Value: &mapping,
+			Restrict: map[string]string{"key": "987"}}).SetValue(`{"key":"987"}`),
+		"map allow": (&MapPluginConfigOption[string]{Secret: true, Value: &mapping,
+			Allow: map[string]string{"key": "1"}}).SetValue(`{"key":"987"}`),
+	} {
+		if assert.Error(t, err, name) {
+			assert.NotContains(t, err.Error(), "hunter2", name)
+			assert.NotContains(t, err.Error(), "987", name)
+			assert.Contains(t, err.Error(), "[redacted]", name)
+		}
+	}
+}
+
+func TestSetMapOptionValue_ZeroValues(t *testing.T) {
+	var value map[string]int
+	set := func(allow, restrict map[string]int, input string) error {
+		value = nil
+		option := MapPluginConfigOption[int]{Value: &value, Allow: allow, Restrict: restrict}
+		return option.SetValue(input)
+	}
+
+	// unlisted keys do not match a zero value
+	assert.NoError(t, set(nil, nil, `{"a":0}`))
+	assert.NoError(t, set(nil, map[string]int{"b": 1}, `{"a":0}`))
+	assert.Error(t, set(map[string]int{"b": 1}, nil, `{"a":0}`))
+
+	// explicitly listed zero values still do
+	assert.NoError(t, set(map[string]int{"a": 0}, nil, `{"a":0}`))
+	assert.Error(t, set(nil, map[string]int{"a": 0}, `{"a":0}`))
 }
