@@ -30,8 +30,8 @@ func EventSummaryWithTrim(event *corev2.Event, trimAt int) string {
 	if event != nil && event.Check != nil && len(event.Check.Output) > 0 {
 		output = event.Check.Output
 	}
-	if trimAt > 0 && len(output) > trimAt {
-		output = string(([]rune(output))[0:trimAt])
+	if runes := []rune(output); trimAt > 0 && len(runes) > trimAt {
+		output = string(runes[:trimAt])
 	}
 	return EventKey(event) + " : " + output
 }

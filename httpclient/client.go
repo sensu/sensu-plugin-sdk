@@ -11,7 +11,9 @@ import (
 	"io/ioutil"
 	"log"
 	"net/http"
+	"net/url"
 	"path"
+	"strings"
 
 	corev2 "github.com/sensu/core/v2"
 	apitools "github.com/sensu/sensu-api-tools"
@@ -129,6 +131,13 @@ func newRequest(ctx context.Context, resource corev2.Resource, verb, server, api
 		err      error
 		location = server + resource.URIPath()
 	)
+
+	// sensu-go only routes POST on the collection, except for events
+	if _, isEvent := resource.(*corev2.Event); verb == http.MethodPost && !isEvent {
+		if name := resource.GetObjectMeta().Name; name != "" {
+			location = strings.TrimSuffix(location, "/"+url.PathEscape(name))
+		}
+	}
 
 	switch verb {
 	case http.MethodGet:
@@ -291,7 +300,7 @@ func setCACert(client *http.Client, cert *x509.Certificate) {
 	}
 	rootCAs.AddCert(cert)
 	if client.Transport == nil {
-		client.Transport = new(http.Transport)
+		client.Transport = newTransport()
 	}
 	if transport, ok := client.Transport.(*http.Transport); ok {
 		if transport.TLSClientConfig == nil {
@@ -303,7 +312,7 @@ func setCACert(client *http.Client, cert *x509.Certificate) {
 
 func setInsecureSkipVerify(client *http.Client) {
 	if client.Transport == nil {
-		client.Transport = new(http.Transport)
+		client.Transport = newTransport()
 	}
 	if transport, ok := client.Transport.(*http.Transport); ok {
 		if transport.TLSClientConfig == nil {
@@ -311,4 +320,12 @@ func setInsecureSkipVerify(client *http.Client) {
 		}
 		transport.TLSClientConfig.InsecureSkipVerify = true
 	}
+}
+
+// newTransport keeps the default proxy support and timeouts.
+func newTransport() *http.Transport {
+	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
+		return transport.Clone()
+	}
+	return new(http.Transport)
 }

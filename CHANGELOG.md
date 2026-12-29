@@ -26,6 +26,18 @@ Versioning](http://semver.org/spec/v2.0.0.html).
   validation errors.
 - Map options no longer treat a key missing from Restrict or Allow as if it were
   listed with a zero value.
+- Slice and map options no longer ignore their Default for []bool, []float32,
+  []float64, map[string]int and map[string]int64.
+- Annotation overrides no longer modify the Default of slice and map options,
+  which could let a value outside Allow pass validation.
+- Options with custom bool, integer and float types no longer panic at startup.
+- EventSummaryWithTrim trims multibyte output by characters instead of
+  panicking or adding NUL bytes.
+- GetCACertificate accepts PEM encoded certificates as well as DER.
+- PostResource posts to the collection path, as sensu-go requires, for
+  resources other than events.
+- HTTP clients with a custom CA or skip-verify now honour HTTP_PROXY,
+  HTTPS_PROXY and NO_PROXY, and keep the default timeouts.
 
 ## [0.19.0] - 2024-02-27
 

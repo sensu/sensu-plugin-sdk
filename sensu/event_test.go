@@ -275,3 +275,11 @@ func TestNilEvent_FormattedMessage(t *testing.T) {
 	formattedMessage := FormattedMessage(nil)
 	assert.Equal(t, "ALERT - nil/nil : nil", formattedMessage)
 }
+
+func TestMultibyte_EventSummaryWithTrim(t *testing.T) {
+	event := &corev2.Event{Check: &corev2.Check{Output: "ééééé"}}
+
+	assert.Equal(t, "nil/nil : ééééé", EventSummaryWithTrim(event, 8))
+	assert.Equal(t, "nil/nil : ééééé", EventSummaryWithTrim(event, 5))
+	assert.Equal(t, "nil/nil : ééé", EventSummaryWithTrim(event, 3))
+}

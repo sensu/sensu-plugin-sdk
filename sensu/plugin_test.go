@@ -9,7 +9,10 @@ import (
 	"testing"
 
 	corev2 "github.com/sensu/core/v2"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSetOptionValue_String(t *testing.T) {
@@ -488,4 +491,136 @@ func TestSetMapOptionValue_ZeroValues(t *testing.T) {
 	// explicitly listed zero values still do
 	assert.NoError(t, set(map[string]int{"a": 0}, nil, `{"a":0}`))
 	assert.Error(t, set(nil, map[string]int{"a": 0}, `{"a":0}`))
+}
+
+func setupFlags(t *testing.T, options ...ConfigOption) *cobra.Command {
+	t.Helper()
+	viper.Reset()
+	cmd := &cobra.Command{}
+	for _, option := range options {
+		require.NoError(t, option.SetupFlag(cmd))
+	}
+	return cmd
+}
+
+func TestSetupFlag_SliceAndMapDefaults(t *testing.T) {
+	var (
+		bools    []bool
+		float32s []float32
+		float64s []float64
+		ints     map[string]int
+		int64s   map[string]int64
+		noBools  []bool
+		noInts   map[string]int
+	)
+	options := []ConfigOption{
+		&SlicePluginConfigOption[bool]{Argument: "bools", Env: "SDK_BOOLS", Value: &bools, Default: []bool{true}},
+		&SlicePluginConfigOption[float32]{Argument: "float32s", Env: "SDK_FLOAT32S", Value: &float32s, Default: []float32{1.5}},
+		&SlicePluginConfigOption[float64]{Argument: "float64s", Env: "SDK_FLOAT64S", Value: &float64s, Default: []float64{0.1}},
+		&MapPluginConfigOption[int]{Argument: "ints", Env: "SDK_INTS", Value: &ints, Default: map[string]int{"a": 1}},
+		&MapPluginConfigOption[int64]{Argument: "int64s", Env: "SDK_INT64S", Value: &int64s, Default: map[string]int64{"a": 2}},
+		&SlicePluginConfigOption[bool]{Argument: "no-bools", Value: &noBools},
+		&MapPluginConfigOption[int]{Argument: "no-ints", Value: &noInts},
+	}
+	envs := []string{"SDK_BOOLS", "SDK_FLOAT32S", "SDK_FLOAT64S", "SDK_INTS", "SDK_INT64S"}
+
+	for _, env := range envs {
+		t.Setenv(env, "")
+	}
+	setupFlags(t, options...)
+	assert.Equal(t, []bool{true}, bools)
+	assert.Equal(t, []float32{1.5}, float32s)
+	assert.Equal(t, []float64{0.1}, float64s)
+	assert.Equal(t, map[string]int{"a": 1}, ints)
+	assert.Equal(t, map[string]int64{"a": 2}, int64s)
+	assert.Nil(t, noBools)
+	assert.Equal(t, map[string]int{}, noInts)
+
+	// env vars for these types are still not parsed
+	for _, env := range envs {
+		t.Setenv(env, "1")
+	}
+	setupFlags(t, options...)
+	assert.Empty(t, bools)
+	assert.Empty(t, float32s)
+	assert.Empty(t, float64s)
+	assert.Empty(t, ints)
+	assert.Empty(t, int64s)
+}
+
+func TestSetValue_DoesNotMutateDefault(t *testing.T) {
+	var (
+		strs    []string
+		numbers []int
+		floats  []float64
+		strMap  map[string]string
+		intMap  map[string]int
+	)
+	strOpt := &SlicePluginConfigOption[string]{Argument: "strs", Value: &strs, Default: []string{"default"}, Allow: []string{"allowed"}}
+	numOpt := &SlicePluginConfigOption[int]{Argument: "numbers", Value: &numbers, Default: []int{1}, Allow: []int{2}}
+	floatOpt := &SlicePluginConfigOption[float64]{Argument: "floats", Value: &floats, Default: []float64{1}, Allow: []float64{2}}
+	strMapOpt := &MapPluginConfigOption[string]{Argument: "str-map", Value: &strMap,
+		Default: map[string]string{"k": "default"}, Allow: map[string]string{"k": "allowed"}}
+	intMapOpt := &MapPluginConfigOption[int]{Argument: "int-map", Value: &intMap,
+		Default: map[string]int{"k": 1}, Allow: map[string]int{"k": 2}}
+	setupFlags(t, strOpt, numOpt, floatOpt, strMapOpt, intMapOpt)
+
+	assert.Error(t, strOpt.SetValue(`["evil"]`))
+	assert.Equal(t, []string{"default"}, strOpt.Default)
+	assert.Error(t, numOpt.SetValue(`[9]`))
+	assert.Equal(t, []int{1}, numOpt.Default)
+	assert.Error(t, floatOpt.SetValue(`[9]`))
+	assert.Equal(t, []float64{1}, floatOpt.Default)
+	assert.Error(t, strMapOpt.SetValue(`{"k":"evil"}`))
+	assert.Equal(t, map[string]string{"k": "default"}, strMapOpt.Default)
+	assert.Error(t, intMapOpt.SetValue(`{"k":9}`))
+	assert.Equal(t, map[string]int{"k": 1}, intMapOpt.Default)
+
+	// annotations still merge into the default entries
+	setupFlags(t, strMapOpt)
+	strMapOpt.Allow = map[string]string{"other": "x"}
+	assert.NoError(t, strMapOpt.SetValue(`{"other":"x"}`))
+	assert.Equal(t, map[string]string{"k": "default", "other": "x"}, strMap)
+	assert.Equal(t, map[string]string{"k": "default"}, strMapOpt.Default)
+}
+
+func TestSetupFlag_CustomTypes(t *testing.T) {
+	type myInt int
+	type myBool bool
+	type myFloat32 float32
+	type myFloat64 float64
+	var (
+		i   myInt
+		b   myBool
+		f32 myFloat32
+		f64 myFloat64
+	)
+	options := []ConfigOption{
+		&PluginConfigOption[myInt]{Argument: "int", Env: "SDK_INT", Value: &i, Default: 1},
+		&PluginConfigOption[myBool]{Argument: "bool", Env: "SDK_BOOL", Value: &b, Default: true},
+		&PluginConfigOption[myFloat32]{Argument: "float32", Env: "SDK_FLOAT32", Value: &f32, Default: 1.5},
+		&PluginConfigOption[myFloat64]{Argument: "float64", Env: "SDK_FLOAT64", Value: &f64, Default: 2.5},
+	}
+	check := func(wantInt myInt, wantBool myBool, want32 myFloat32, want64 myFloat64) {
+		t.Helper()
+		assert.Equal(t, wantInt, i)
+		assert.Equal(t, wantBool, b)
+		assert.Equal(t, want32, f32)
+		assert.Equal(t, want64, f64)
+	}
+	envs := []string{"SDK_INT", "SDK_BOOL", "SDK_FLOAT32", "SDK_FLOAT64"}
+	for _, env := range envs {
+		t.Setenv(env, "")
+	}
+
+	cmd := setupFlags(t, options...)
+	check(1, true, 1.5, 2.5)
+	require.NoError(t, cmd.ParseFlags([]string{"--int=3", "--bool=false", "--float32=3.5", "--float64=4.5"}))
+	check(3, false, 3.5, 4.5)
+
+	for n, value := range []string{"5", "false", "5.5", "6.5"} {
+		t.Setenv(envs[n], value)
+	}
+	setupFlags(t, options...)
+	check(5, false, 5.5, 6.5)
 }
