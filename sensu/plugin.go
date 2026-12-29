@@ -647,7 +647,7 @@ func (p *MapPluginConfigOption[T]) validateAllowRestrict() error {
 			allowed, inAllow := p.Allow[k]
 			def, inDefault := p.Default[k]
 			if !(inAllow && allowed == v) && !(inDefault && def == v) {
-				return fmt.Errorf("%s: key %v = value %v not one of %v", p.Argument, k, redact(p.Secret, v), p.Allow)
+				return fmt.Errorf("%s: key %v = value %v not one of %v", p.Argument, k, redact(p.Secret, v), redact(p.Secret, p.Allow))
 			}
 		}
 		return nil
@@ -673,7 +673,7 @@ func (p *SlicePluginConfigOption[T]) validateAllowRestrict() error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("%s: value %v not one of %v", p.Argument, redact(p.Secret, pvalue), p.Allow)
+				return fmt.Errorf("%s: value %v not one of %v", p.Argument, redact(p.Secret, pvalue), redact(p.Secret, p.Allow))
 			}
 		}
 		return nil
@@ -696,7 +696,7 @@ func (p *PluginConfigOption[T]) validateAllowRestrict() error {
 				return nil
 			}
 		}
-		return fmt.Errorf("%s: value not one of %v", p.Argument, p.Allow)
+		return fmt.Errorf("%s: value not one of %v", p.Argument, redact(p.Secret, p.Allow))
 	}
 	for _, value := range p.Restrict {
 		if cmp.Equal(value, *p.Value) {

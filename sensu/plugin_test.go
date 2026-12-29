@@ -453,18 +453,20 @@ func TestSetOptionValue_RedactsSecretErrors(t *testing.T) {
 	for name, err := range map[string]error{
 		"scalar parse":    (&PluginConfigOption[int]{Secret: true, Value: &number}).SetValue("hunter2"),
 		"scalar restrict": (&PluginConfigOption[int]{Secret: true, Value: &number, Restrict: []int{987}}).SetValue("987"),
+		"scalar allow":    (&PluginConfigOption[int]{Secret: true, Value: &number, Allow: []int{654}}).SetValue("987"),
 		"slice parse":     (&SlicePluginConfigOption[int]{Secret: true, Value: &numbers}).SetValue("hunter2"),
 		"slice restrict":  (&SlicePluginConfigOption[int]{Secret: true, Value: &numbers, Restrict: []int{987}}).SetValue("[987]"),
-		"slice allow":     (&SlicePluginConfigOption[int]{Secret: true, Value: &numbers, Allow: []int{1}}).SetValue("[987]"),
+		"slice allow":     (&SlicePluginConfigOption[int]{Secret: true, Value: &numbers, Allow: []int{654}}).SetValue("[987]"),
 		"map parse":       (&MapPluginConfigOption[string]{Secret: true, Value: &mapping}).SetValue(`{"key":987}`),
 		"map restrict": (&MapPluginConfigOption[string]{Secret: true, Value: &mapping,
 			Restrict: map[string]string{"key": "987"}}).SetValue(`{"key":"987"}`),
 		"map allow": (&MapPluginConfigOption[string]{Secret: true, Value: &mapping,
-			Allow: map[string]string{"key": "1"}}).SetValue(`{"key":"987"}`),
+			Allow: map[string]string{"key": "654"}}).SetValue(`{"key":"987"}`),
 	} {
 		if assert.Error(t, err, name) {
 			assert.NotContains(t, err.Error(), "hunter2", name)
 			assert.NotContains(t, err.Error(), "987", name)
+			assert.NotContains(t, err.Error(), "654", name)
 			assert.Contains(t, err.Error(), "[redacted]", name)
 		}
 	}
