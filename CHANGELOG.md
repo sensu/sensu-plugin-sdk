@@ -31,6 +31,8 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 - Annotation overrides no longer modify the Default of slice and map options,
   which could let a value outside Allow pass validation.
 - Options with custom bool, integer and float types no longer panic at startup.
+- Options with custom string types accept annotation values that are not JSON
+  quoted.
 - EventSummaryWithTrim trims multibyte output by characters instead of
   panicking or adding NUL bytes.
 - GetCACertificate accepts PEM encoded certificates as well as DER.
