@@ -692,6 +692,32 @@ func TestSetOptionValue_CustomStringUnmarshaler(t *testing.T) {
 	assert.EqualError(t, err, "invalid value for sensu.pickyString: [redacted]")
 }
 
+// notForbidden rejects empty text and "forbidden"
+type notForbidden string
+
+func (n *notForbidden) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s == "" || s == "forbidden" {
+		return errors.New("forbidden")
+	}
+	*n = notForbidden(s)
+	return nil
+}
+
+func TestSetOptionValue_CustomStringQuotedRejection(t *testing.T) {
+	value := notForbidden("unchanged")
+	option := PluginConfigOption[notForbidden]{Value: &value}
+	for _, input := range []string{"forbidden", `"forbidden"`, "", `""`, ` "forbidden" `} {
+		assert.Error(t, option.SetValue(input), input)
+		assert.Equal(t, notForbidden("unchanged"), value, input)
+	}
+	assert.NoError(t, option.SetValue("fine"))
+	assert.Equal(t, notForbidden("fine"), value)
+}
+
 func TestConfigurationOverrides_CustomString(t *testing.T) {
 	var value customString
 	options := []ConfigOption{&PluginConfigOption[customString]{Path: "level", Value: &value}}
