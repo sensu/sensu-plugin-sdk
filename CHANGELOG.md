@@ -7,7 +7,14 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
-## [0.18.0] - 2023-02-27
+### Changed
+- Requires Go 1.27.4 or newer.
+- Upgraded dependencies to align with sensu-go 6.x, including
+  github.com/sensu/core/v2 v2.21.9 and golang.org/x/net v0.64.0, which fixes
+  known vulnerabilities reachable through the httpclient package.
+- CI now runs on pull requests and includes go vet and govulncheck.
+
+## [0.19.0] - 2024-02-27
 
 ### Added
 - Add toJSON func to templates.
