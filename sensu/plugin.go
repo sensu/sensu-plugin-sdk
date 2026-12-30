@@ -619,6 +619,17 @@ func (p *PluginConfigOption[T]) SetValue(valueStr string) (err error) {
 		*value = valueStr
 		return nil
 	}
+	// custom string types: quote the raw text so their UnmarshalJSON still applies.
+	// Text that is already a JSON string was rejected above, don't quote it again.
+	if reflect.TypeOf(p.Value).Elem().Kind() == reflect.String {
+		var raw string
+		if json.Unmarshal([]byte(valueStr), &raw) != nil {
+			quoted, _ := json.Marshal(valueStr)
+			if json.Unmarshal(quoted, p.Value) == nil {
+				return nil
+			}
+		}
+	}
 	return fmt.Errorf("invalid value for %T: %v", *p.Value, redact(p.Secret, valueStr))
 }
 

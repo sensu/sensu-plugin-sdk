@@ -2,6 +2,8 @@ package sensu
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"os"
@@ -623,4 +625,114 @@ func TestSetupFlag_CustomTypes(t *testing.T) {
 	}
 	setupFlags(t, options...)
 	check(5, false, 5.5, 6.5)
+}
+
+type customString string
+
+// pickyString rejects everything but "high" and "low"
+type pickyString string
+
+func (p *pickyString) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s != "high" && s != "low" {
+		return errors.New("not a level")
+	}
+	*p = pickyString(s)
+	return nil
+}
+
+func TestSetOptionValue_CustomString(t *testing.T) {
+	for input, want := range map[string]string{
+		"high":    "high",
+		`"high"`:  "high",
+		"123":     "123",
+		"true":    "true",
+		`{"a":1}`: `{"a":1}`,
+		"<a&b>":   "<a&b>",
+		"null":    "unchanged",
+	} {
+		plain, custom := "unchanged", customString("unchanged")
+		assert.NoError(t, (&PluginConfigOption[string]{Value: &plain}).SetValue(input), input)
+		assert.NoError(t, (&PluginConfigOption[customString]{Value: &custom}).SetValue(input), input)
+		assert.Equal(t, want, plain, input)
+		assert.Equal(t, customString(want), custom, input)
+	}
+}
+
+func TestSetOptionValue_CustomStringAllowRestrict(t *testing.T) {
+	var value customString
+	allow := PluginConfigOption[customString]{Value: &value, Default: "low", Allow: []customString{"high"}}
+	assert.NoError(t, allow.SetValue("high"))
+	assert.NoError(t, allow.SetValue("low"))
+	assert.ErrorContains(t, allow.SetValue("medium"), "not one of")
+
+	restrict := PluginConfigOption[customString]{Value: &value, Restrict: []customString{"high"}}
+	assert.NoError(t, restrict.SetValue("low"))
+	assert.ErrorContains(t, restrict.SetValue("high"), "not allowed")
+}
+
+func TestSetOptionValue_CustomStringUnmarshaler(t *testing.T) {
+	var value pickyString
+	option := PluginConfigOption[pickyString]{Value: &value}
+	assert.NoError(t, option.SetValue("high"))
+	assert.Equal(t, pickyString("high"), value)
+	assert.NoError(t, option.SetValue(`"low"`))
+	assert.Equal(t, pickyString("low"), value)
+
+	for _, input := range []string{"medium", `"medium"`, "123", "null-ish"} {
+		assert.ErrorContains(t, option.SetValue(input), "invalid value for sensu.pickyString: "+input)
+		assert.Equal(t, pickyString("low"), value)
+	}
+
+	option.Secret = true
+	err := option.SetValue("hunter2")
+	assert.EqualError(t, err, "invalid value for sensu.pickyString: [redacted]")
+}
+
+// notForbidden rejects empty text and "forbidden"
+type notForbidden string
+
+func (n *notForbidden) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s == "" || s == "forbidden" {
+		return errors.New("forbidden")
+	}
+	*n = notForbidden(s)
+	return nil
+}
+
+func TestSetOptionValue_CustomStringQuotedRejection(t *testing.T) {
+	value := notForbidden("unchanged")
+	option := PluginConfigOption[notForbidden]{Value: &value}
+	for _, input := range []string{"forbidden", `"forbidden"`, "", `""`, ` "forbidden" `} {
+		assert.Error(t, option.SetValue(input), input)
+		assert.Equal(t, notForbidden("unchanged"), value, input)
+	}
+	assert.NoError(t, option.SetValue("fine"))
+	assert.Equal(t, notForbidden("fine"), value)
+}
+
+func TestConfigurationOverrides_CustomString(t *testing.T) {
+	var value customString
+	options := []ConfigOption{&PluginConfigOption[customString]{Path: "level", Value: &value}}
+	event := &corev2.Event{Check: &corev2.Check{ObjectMeta: corev2.ObjectMeta{Annotations: map[string]string{
+		"ks/level": "high",
+	}}}}
+
+	assert.NoError(t, configurationOverrides(&PluginConfig{Keyspace: "ks"}, options, event, false))
+	assert.Equal(t, customString("high"), value)
+}
+
+func TestSetOptionValue_CustomIntRejectsText(t *testing.T) {
+	type myInt int
+	var value myInt
+	err := (&PluginConfigOption[myInt]{Value: &value}).SetValue("high")
+	assert.EqualError(t, err, "invalid value for sensu.myInt: high")
+	assert.Equal(t, myInt(0), value)
 }
