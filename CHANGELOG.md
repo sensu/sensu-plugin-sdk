@@ -11,9 +11,9 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 - Requires Go 1.27.4 or newer. Build plugins with Go 1.27.5 or newer, which fixes
   standard library vulnerabilities present in 1.27.4.
 - Upgraded dependencies to align with sensu-go 6.x, including
-  github.com/sensu/core/v2 v2.21.9 and golang.org/x/net v0.64.0, which fixes
+  github.com/sensu/core/v2 v2.21.9 and golang.org/x/net v0.65.0, which fixes
   known vulnerabilities reachable through the httpclient package.
-- Upgraded github.com/prometheus/common to v0.71.0. Metric and label names that
+- Upgraded github.com/prometheus/common to v0.75.0. Metric and label names that
   are not valid in the Prometheus text format are now escaped by ToProm, e.g.
   cpu.usage-idle becomes cpu_usage_idle. Previously the output was unparseable.
 - CI now runs on pull requests and includes go vet and govulncheck.
