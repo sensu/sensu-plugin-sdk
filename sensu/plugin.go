@@ -7,9 +7,11 @@ import (
 	"io"
 	"io/ioutil"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/google/go-cmp/cmp"
@@ -340,28 +342,28 @@ func (p *PluginConfigOption[T]) SetupFlag(cmd *cobra.Command) error {
 	case *string:
 		cmd.Flags().StringVarP(value, p.Argument, p.Shorthand, viper.GetString(p.Argument), p.Usage)
 	default:
-		rvalue := reflect.Indirect(reflect.ValueOf(p.Value))
-		ptr := rvalue.Addr().Interface()
-		switch rvalue.Kind() {
+		// custom types: *X must be converted to the underlying pointer type
+		switch reflect.TypeOf(p.Value).Elem().Kind() {
 		case reflect.Bool:
-			cmd.Flags().BoolVarP(ptr.(*bool), p.Argument, p.Shorthand, viper.GetBool(p.Argument), p.Usage)
+			cmd.Flags().BoolVarP(convertPtr[bool](p.Value), p.Argument, p.Shorthand, viper.GetBool(p.Argument), p.Usage)
 		case reflect.Int:
-			cmd.Flags().IntVarP(ptr.(*int), p.Argument, p.Shorthand, viper.GetInt(p.Argument), p.Usage)
+			cmd.Flags().IntVarP(convertPtr[int](p.Value), p.Argument, p.Shorthand, viper.GetInt(p.Argument), p.Usage)
 		case reflect.Int32:
-			cmd.Flags().Int32VarP(ptr.(*int32), p.Argument, p.Shorthand, viper.GetInt32(p.Argument), p.Usage)
+			cmd.Flags().Int32VarP(convertPtr[int32](p.Value), p.Argument, p.Shorthand, viper.GetInt32(p.Argument), p.Usage)
 		case reflect.Int64:
-			cmd.Flags().Int64VarP(ptr.(*int64), p.Argument, p.Shorthand, viper.GetInt64(p.Argument), p.Usage)
+			cmd.Flags().Int64VarP(convertPtr[int64](p.Value), p.Argument, p.Shorthand, viper.GetInt64(p.Argument), p.Usage)
 		case reflect.Uint:
-			cmd.Flags().UintVarP(ptr.(*uint), p.Argument, p.Shorthand, viper.GetUint(p.Argument), p.Usage)
+			cmd.Flags().UintVarP(convertPtr[uint](p.Value), p.Argument, p.Shorthand, viper.GetUint(p.Argument), p.Usage)
 		case reflect.Uint32:
-			cmd.Flags().Uint32VarP(ptr.(*uint32), p.Argument, p.Shorthand, viper.GetUint32(p.Argument), p.Usage)
+			cmd.Flags().Uint32VarP(convertPtr[uint32](p.Value), p.Argument, p.Shorthand, viper.GetUint32(p.Argument), p.Usage)
 		case reflect.Uint64:
-			cmd.Flags().Uint64VarP(ptr.(*uint64), p.Argument, p.Shorthand, viper.GetUint64(p.Argument), p.Usage)
+			cmd.Flags().Uint64VarP(convertPtr[uint64](p.Value), p.Argument, p.Shorthand, viper.GetUint64(p.Argument), p.Usage)
+		case reflect.Float32:
+			cmd.Flags().Float32VarP(convertPtr[float32](p.Value), p.Argument, p.Shorthand, float32(viper.GetFloat64(p.Argument)), p.Usage)
 		case reflect.Float64:
-			cmd.Flags().Float64VarP(ptr.(*float64), p.Argument, p.Shorthand, viper.GetFloat64(p.Argument), p.Usage)
+			cmd.Flags().Float64VarP(convertPtr[float64](p.Value), p.Argument, p.Shorthand, viper.GetFloat64(p.Argument), p.Usage)
 		case reflect.String:
-			ptr := reflect.ValueOf(p.Value).Convert(reflect.TypeOf(new(string))).Interface().(*string)
-			cmd.Flags().StringVarP(ptr, p.Argument, p.Shorthand, viper.GetString(p.Argument), p.Usage)
+			cmd.Flags().StringVarP(convertPtr[string](p.Value), p.Argument, p.Shorthand, viper.GetString(p.Argument), p.Usage)
 		default:
 			return fmt.Errorf("setup flag: %s: unknown value type", p.Argument)
 		}
@@ -373,6 +375,11 @@ func (p *PluginConfigOption[T]) SetupFlag(cmd *cobra.Command) error {
 		flag.DefValue = ""
 	}
 	return nil
+}
+
+// convertPtr converts a *X, where X has underlying type T, to a *T.
+func convertPtr[T any](ptr interface{}) *T {
+	return reflect.ValueOf(ptr).Convert(reflect.TypeOf((*T)(nil))).Interface().(*T)
 }
 
 // integer overflow isn't real, it can't hurt you
@@ -398,11 +405,17 @@ func (p *SlicePluginConfigOption[T]) SetupFlag(cmd *cobra.Command) error {
 		return err
 	}
 	viper.SetDefault(p.Argument, p.Default)
+	// Flags get copies of defaults: annotations unmarshal into the bound value.
+	// def is for types viper cannot read: their env vars are ignored.
+	var def []T
+	if os.Getenv(p.Env) == "" {
+		def = slices.Clone(p.Default)
+	}
 	switch value := (interface{}(p.Value)).(type) {
 	case *[]bool:
-		cmd.Flags().BoolSliceVarP(value, p.Argument, p.Shorthand, nil, p.Usage) // FIXME: viper lacks GetBoolSlice function
+		cmd.Flags().BoolSliceVarP(value, p.Argument, p.Shorthand, any(def).([]bool), p.Usage)
 	case *[]int:
-		cmd.Flags().IntSliceVarP(value, p.Argument, p.Shorthand, viper.GetIntSlice(p.Argument), p.Usage)
+		cmd.Flags().IntSliceVarP(value, p.Argument, p.Shorthand, slices.Clone(viper.GetIntSlice(p.Argument)), p.Usage)
 	case *[]int32:
 		cmd.Flags().Int32SliceVarP(value, p.Argument, p.Shorthand, castIntSlice[int32](viper.GetIntSlice(p.Argument)), p.Usage)
 	case *[]int64:
@@ -410,14 +423,14 @@ func (p *SlicePluginConfigOption[T]) SetupFlag(cmd *cobra.Command) error {
 	case *[]uint:
 		cmd.Flags().UintSliceVarP(value, p.Argument, p.Shorthand, castIntSlice[uint](viper.GetIntSlice(p.Argument)), p.Usage)
 	case *[]float32:
-		cmd.Flags().Float32SliceVarP(value, p.Argument, p.Shorthand, nil, p.Usage) // FIXME: viper lacks GetFloatSlice function
+		cmd.Flags().Float32SliceVarP(value, p.Argument, p.Shorthand, any(def).([]float32), p.Usage)
 	case *[]float64:
-		cmd.Flags().Float64SliceVarP(value, p.Argument, p.Shorthand, nil, p.Usage) // FIXME: viper lacks GetFloatSlice function
+		cmd.Flags().Float64SliceVarP(value, p.Argument, p.Shorthand, any(def).([]float64), p.Usage)
 	case *[]string:
 		if p.UseCobraStringArray {
-			cmd.Flags().StringArrayVarP(value, p.Argument, p.Shorthand, viper.GetStringSlice(p.Argument), p.Usage)
+			cmd.Flags().StringArrayVarP(value, p.Argument, p.Shorthand, slices.Clone(viper.GetStringSlice(p.Argument)), p.Usage)
 		} else {
-			cmd.Flags().StringSliceVarP(value, p.Argument, p.Shorthand, viper.GetStringSlice(p.Argument), p.Usage)
+			cmd.Flags().StringSliceVarP(value, p.Argument, p.Shorthand, slices.Clone(viper.GetStringSlice(p.Argument)), p.Usage)
 		}
 	default:
 		return errors.New("setup flag: unknown value type")
@@ -456,13 +469,25 @@ func (p *MapPluginConfigOption[T]) SetupFlag(cmd *cobra.Command) error {
 	}
 	viper.SetDefault(p.Argument, p.Default)
 
+	// castMap drops typed maps, so int defaults are copied directly. With the env
+	// var set, or no default, keep castMap's empty non-nil map.
+	useDefault := os.Getenv(p.Env) == "" && p.Default != nil
+
 	switch value := (interface{}(p.Value)).(type) {
 	case *map[string]int:
-		cmd.Flags().StringToIntVarP(value, p.Argument, p.Shorthand, castMap[int](viper.GetStringMap(p.Argument)), p.Usage)
+		def := castMap[int](viper.GetStringMap(p.Argument))
+		if useDefault {
+			def = maps.Clone(any(p.Default).(map[string]int))
+		}
+		cmd.Flags().StringToIntVarP(value, p.Argument, p.Shorthand, def, p.Usage)
 	case *map[string]int64:
-		cmd.Flags().StringToInt64VarP(value, p.Argument, p.Shorthand, castMap[int64](viper.GetStringMap(p.Argument)), p.Usage)
+		def := castMap[int64](viper.GetStringMap(p.Argument))
+		if useDefault {
+			def = maps.Clone(any(p.Default).(map[string]int64))
+		}
+		cmd.Flags().StringToInt64VarP(value, p.Argument, p.Shorthand, def, p.Usage)
 	case *map[string]string:
-		cmd.Flags().StringToStringVarP(value, p.Argument, p.Shorthand, viper.GetStringMapString(p.Argument), p.Usage)
+		cmd.Flags().StringToStringVarP(value, p.Argument, p.Shorthand, maps.Clone(viper.GetStringMapString(p.Argument)), p.Usage)
 	default:
 		return errors.New("setup flag: unknown value type")
 	}

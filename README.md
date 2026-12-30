@@ -15,13 +15,13 @@ To define the plugin configuration use the following information.
 ```Go
 // Define the plugin configuration
 type Config struct {
-  sensu.HandlerConfig
+  sensu.PluginConfig
   // other configuration
 }
 
 // Create the plugin configuration
 var config = Config{
-  HandlerConfig: sensu.HandlerConfig{
+  PluginConfig: sensu.PluginConfig{
     Name:     "sensu-go-plugin",
     Short:    "Performs my incredible logic",
     Timeout:  10,
@@ -126,8 +126,8 @@ options, validation function and execution function.
 
 ```Go
 func main() {
-  handler := sensu.NewHandler(&config.HandlerConfig, options, validateInput, executeHandler)
-  err := handler.Execute()
+  handler := sensu.NewHandler(&config.PluginConfig, options, validateInput, executeHandler)
+  handler.Execute()
 }
 
 ```
@@ -140,8 +140,8 @@ invalid, it should return an error without executing.
 
 ```Go
 func main() {
-  handler := sensu.NewEnterpriseHandler(&config.HandlerConfig, options, validateInput, executeHandler)
-  err := handler.Execute()
+  handler := sensu.NewEnterpriseHandler(&config.PluginConfig, options, validateInput, executeHandler)
+  handler.Execute()
 }
 
 ```

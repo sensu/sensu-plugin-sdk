@@ -2,6 +2,7 @@ package sensu
 
 import (
 	"crypto/x509"
+	"encoding/pem"
 	"io/ioutil"
 )
 
@@ -18,8 +19,9 @@ type SecurityConfig struct {
 }
 
 // SensuSecurityOptions adds the following flags to a plugin:
-//   --sensu-ca-cert
-//   --sensu-insecure-skip-verify
+//
+//	--sensu-ca-cert
+//	--sensu-insecure-skip-verify
 func SensuSecurityOptions(config *SecurityConfig) []ConfigOption {
 	return []ConfigOption{
 		&PluginConfigOption[string]{
@@ -43,10 +45,18 @@ func SensuSecurityOptions(config *SecurityConfig) []ConfigOption {
 // CACertificate. It returns an error if the file is not found, or if the
 // certificate is not a valid x509 certificate. The certificate can be provided
 // to the CoreClient in the httpclient package.
+//
+// The file may be PEM or DER encoded. Only one certificate is returned: for a
+// PEM bundle it is the first CERTIFICATE block, and the rest are ignored.
 func (s *SecurityConfig) GetCACertificate() (*x509.Certificate, error) {
 	b, err := ioutil.ReadFile(s.CACertificate)
 	if err != nil {
 		return nil, err
+	}
+	for block, rest := pem.Decode(b); block != nil; block, rest = pem.Decode(rest) {
+		if block.Type == "CERTIFICATE" {
+			return x509.ParseCertificate(block.Bytes)
+		}
 	}
 	return x509.ParseCertificate(b)
 }
