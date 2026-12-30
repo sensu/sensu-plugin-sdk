@@ -25,7 +25,7 @@ func TestToPromMetric(t *testing.T) {
 	testCases := []struct {
 		Name     string
 		Metric   []*corev2.MetricPoint
-		Expected dto.MetricFamily
+		Expected *dto.MetricFamily
 	}{
 		{
 			Name: "Basic Metric",
@@ -34,7 +34,7 @@ func TestToPromMetric(t *testing.T) {
 				Value:     22.234,
 				Timestamp: tsUnixNano,
 			}},
-			Expected: dto.MetricFamily{
+			Expected: &dto.MetricFamily{
 				Name:   sptr("metric_point"),
 				Type:   dto.MetricType_UNTYPED.Enum(),
 				Metric: []*dto.Metric{{Untyped: &dto.Untyped{Value: fptr(22.234)}, TimestampMs: iptr(tsUnixMilli)}},
@@ -50,7 +50,7 @@ func TestToPromMetric(t *testing.T) {
 					{Name: "prom_help", Value: "halp"},
 				},
 			}},
-			Expected: dto.MetricFamily{
+			Expected: &dto.MetricFamily{
 				Name:   sptr("gc_cycles"),
 				Type:   dto.MetricType_COUNTER.Enum(),
 				Help:   sptr("halp"),
@@ -67,7 +67,7 @@ func TestToPromMetric(t *testing.T) {
 					{Name: "fizz", Value: "buzz"},
 				},
 			}},
-			Expected: dto.MetricFamily{
+			Expected: &dto.MetricFamily{
 				Name: sptr("goroutines"),
 				Type: dto.MetricType_GAUGE.Enum(),
 				Metric: []*dto.Metric{
@@ -89,7 +89,7 @@ func TestToPromMetric(t *testing.T) {
 					{Name: "prom_help", Value: "halp"},
 				},
 			}},
-			Expected: dto.MetricFamily{
+			Expected: &dto.MetricFamily{
 				Name:   sptr("gc_cycles"),
 				Type:   dto.MetricType_COUNTER.Enum(),
 				Help:   sptr("halp"),
@@ -143,7 +143,7 @@ func TestToPromMetric(t *testing.T) {
 					},
 				},
 			},
-			Expected: dto.MetricFamily{
+			Expected: &dto.MetricFamily{
 				Name: sptr("http_request_duration_seconds"),
 				Type: dto.MetricType_HISTOGRAM.Enum(),
 				Help: sptr("distribution of http request duration"),
@@ -228,7 +228,7 @@ func TestToPromMetric(t *testing.T) {
 					},
 				},
 			},
-			Expected: dto.MetricFamily{
+			Expected: &dto.MetricFamily{
 				Name: sptr("telemetry_requests_metrics_latency_microseconds"),
 				Type: dto.MetricType_SUMMARY.Enum(),
 				Help: sptr("A summary of the response latency."),
@@ -261,7 +261,7 @@ func TestToPromMetric(t *testing.T) {
 			var family dto.MetricFamily
 			err := expfmt.NewDecoder(&buf, expfmt.FmtText).Decode(&family)
 			assert.NoError(t, err)
-			assert.Equal(t, tc.Expected, family)
+			assert.Equal(t, tc.Expected, &family)
 
 		})
 	}
@@ -458,4 +458,17 @@ func iptr(wrapped int64) *int64 {
 }
 func uiptr(wrapped uint64) *uint64 {
 	return &wrapped
+}
+
+// TestToPromInvalidNames checks that names not valid in the text format are escaped
+func TestToPromInvalidNames(t *testing.T) {
+	points := metric.Points{{
+		Name:      "cpu.usage-idle",
+		Value:     1,
+		Timestamp: 1700000000,
+		Tags:      []*corev2.MetricTag{{Name: "host.name", Value: "a.b"}},
+	}}
+	var buf bytes.Buffer
+	assert.NoError(t, points.ToProm(&buf))
+	assert.Contains(t, buf.String(), "cpu_usage_idle{host_name=\"a.b\"} 1 1700000000000\n")
 }
