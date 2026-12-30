@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	corev2 "github.com/sensu/core/v2"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -974,4 +975,46 @@ func TestNewGoHandlerEnterprise(t *testing.T) {
 	}
 	goHandler.Execute()
 	assert.Equal(t, 1, exitStatus)
+}
+
+func TestPluginExecute_InitError(t *testing.T) {
+	type unsupported string
+	var value []unsupported
+	options := []ConfigOption{&SlicePluginConfigOption[unsupported]{Argument: "unsupported", Value: &value}}
+
+	var calls int
+	validate := func(*corev2.Event) error { return nil }
+	execute := func(*corev2.Event) error { calls++; return nil }
+	mutate := func(*corev2.Event) (*corev2.Event, error) { calls++; return nil, nil }
+
+	viper.Reset()
+	handler := NewHandler(&defaultHandlerConfig, options, validate, execute)
+	viper.Reset()
+	enterprise := NewEnterpriseHandler(&defaultHandlerConfig, options, validate, execute)
+	viper.Reset()
+	mutator := NewMutator(&defaultHandlerConfig, options, validate, mutate)
+
+	for name, framework := range map[string]*pluginFramework{
+		"handler":    &handler.framework,
+		"enterprise": &enterprise.framework,
+		"mutator":    &mutator.framework,
+	} {
+		var exitStatus int
+		var errorLog []string
+		framework.cmd.SetArgs([]string{})
+		framework.cmd.SetOut(ioutil.Discard)
+		framework.cmd.SetErr(ioutil.Discard)
+		framework.eventReader = getFileReader("test/event-no-override.json")
+		framework.exitFunction = func(i int) { exitStatus = i }
+		framework.errorLogFunction = func(format string, a ...interface{}) {
+			errorLog = append(errorLog, fmt.Sprintf(format, a...))
+		}
+		framework.Execute()
+
+		assert.Equal(t, 1, exitStatus, name)
+		if assert.Len(t, errorLog, 1, name) {
+			assert.Contains(t, errorLog[0], "unknown value type", name)
+		}
+	}
+	assert.Equal(t, 0, calls)
 }

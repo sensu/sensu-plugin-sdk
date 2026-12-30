@@ -3,7 +3,6 @@ package sensu
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 
 	corev2 "github.com/sensu/core/v2"
@@ -42,9 +41,7 @@ func NewHandler(config *PluginConfig, options []ConfigOption,
 	}
 
 	handler.framework.SetWorkflow(handler.workflow)
-	if err := handler.framework.Init(); err != nil {
-		log.Printf("failed to initialize handler plugin: %s", err)
-	}
+	handler.framework.initErr = handler.framework.Init()
 
 	return handler
 }
@@ -72,9 +69,7 @@ func NewEnterpriseHandler(config *PluginConfig, options []ConfigOption,
 	}
 
 	handler.framework.SetWorkflow(handler.workflow)
-	if err := handler.framework.Init(); err != nil {
-		log.Printf("failed to initialize handler plugin: %s", err)
-	}
+	handler.framework.initErr = handler.framework.Init()
 
 	return handler
 }
